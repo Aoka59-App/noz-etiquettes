@@ -12,6 +12,7 @@
 <title>NOZ · Étiquettes P854</title>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <style>
 :root {
   --accent: #1a2d5a;
@@ -1015,6 +1016,7 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
         </div>
         <div id="pl-content"></div>
       </div>
+      <input type="file" id="pl-file" accept=".xlsm,.xlsx" style="display:none" onchange="plImporterFichier(this)">
       <div class="pl-bar">
         <div class="pl-chips" id="pl-chips"></div>
         <div class="pl-seg">
@@ -2843,7 +2845,7 @@ function plRender() {
   }
   document.getElementById('pl-chips').innerHTML = semaines.map(n =>
     `<button class="pl-chip ${n===plSemaine?'active':''} ${PLANNING_DATA[n]?'':'empty'}" onclick="plSetSemaine(${n})">S${n}</button>`
-  ).join('');
+  ).join('') + `<button class="pl-chip" onclick="document.getElementById('pl-file').click()" style="border-style:dashed;">＋ Importer</button>`;
 
   const box = document.getElementById('pl-content');
   const data = PLANNING_DATA[plSemaine];
@@ -2898,6 +2900,154 @@ function plRender() {
     }).join('');
   }
 }
+
+
+// ── Planning : import direct d'un fichier .xlsm / .xlsx ──
+async function plLireFichier(buf) {
+  const zip = await JSZip.loadAsync(buf);
+  const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const parse = async p => new DOMParser().parseFromString(await zip.file(p).async('string'), 'application/xml');
+  const colnum = c => { let n = 0; for(const ch of c) n = n*26 + ch.charCodeAt(0) - 64; return n; };
+
+  const wb = await parse('xl/workbook.xml');
+  const rels = await parse('xl/_rels/workbook.xml.rels');
+  const rmap = {};
+  for(const r of rels.getElementsByTagName('Relationship')) rmap[r.getAttribute('Id')] = r.getAttribute('Target');
+  let sheetPath = null;
+  for(const sh of wb.getElementsByTagNameNS(NS, 'sheet')) {
+    if(sh.getAttribute('name') === 'MATRICE') {
+      const rid = sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+      const t = rmap[rid];
+      sheetPath = t.startsWith('xl/') ? t : 'xl/' + t.replace(/^\/+/, '').replace(/^xl\//, '');
+    }
+  }
+  if(!sheetPath) throw new Error('Feuille MATRICE introuvable — est-ce bien un planning ?');
+
+  const st = await parse('xl/styles.xml');
+  const fills = [];
+  const fillsEl = st.getElementsByTagNameNS(NS, 'fills')[0];
+  for(const f of fillsEl.children) {
+    const pf = f.getElementsByTagNameNS(NS, 'patternFill')[0];
+    const fg = pf ? pf.getElementsByTagNameNS(NS, 'fgColor')[0] : null;
+    if(fg) { const o = {}; for(const a of fg.attributes) o[a.name] = a.value; fills.push(o); } else fills.push(null);
+  }
+  const xfs = [];
+  const xfEl = st.getElementsByTagNameNS(NS, 'cellXfs')[0];
+  for(const x of xfEl.children) xfs.push(parseInt(x.getAttribute('fillId') || '0', 10));
+
+  const ss = [];
+  if(zip.file('xl/sharedStrings.xml')) {
+    const sx = await parse('xl/sharedStrings.xml');
+    for(const si of sx.getElementsByTagNameNS(NS, 'si')) {
+      let t = ''; for(const te of si.getElementsByTagNameNS(NS, 't')) t += te.textContent;
+      ss.push(t);
+    }
+  }
+  const root = await parse(sheetPath);
+  const c = {};
+  for(const cell of root.getElementsByTagNameNS(NS, 'c')) {
+    const m = /^([A-Z]+)(\d+)$/.exec(cell.getAttribute('r'));
+    const col = colnum(m[1]), row = parseInt(m[2], 10);
+    const s = parseInt(cell.getAttribute('s') || '0', 10);
+    const fill = s < xfs.length ? fills[xfs[s]] : null;
+    const v = cell.getElementsByTagNameNS(NS, 'v')[0];
+    let val = null;
+    if(v) val = cell.getAttribute('t') === 's' ? ss[parseInt(v.textContent, 10)] : v.textContent;
+    c[row + ',' + col] = [val, fill];
+  }
+  const get = (r, k) => c[r + ',' + k];
+
+  const kind = f => {
+    if(!f) return null;
+    if(f.rgb !== undefined) return ['FFFFFFFF', '00FFFFFF'].includes(f.rgb.toUpperCase()) ? null : 'store';
+    const t = f.theme;
+    if(t === '9') return f.tint === undefined ? 'school' : 'mag';
+    if(t === '0' || t === '1') return null;
+    return 'store';
+  };
+  const fmt = x => { const h = Math.floor(x + 1e-9); const m = Math.round((x - h) * 60); return m === 0 ? h + 'h' : h + 'h' + String(m).padStart(2, '0'); };
+  const runs = slots => {
+    const sorted = [...slots].sort((a, b) => a - b), out = [];
+    let start = null, prev = null;
+    for(const q of sorted) {
+      if(start === null) { start = prev = q; }
+      else if(q === prev + 1) { prev = q; }
+      else { out.push([start, prev]); start = prev = q; }
+    }
+    if(start !== null) out.push([start, prev]);
+    return out.map(([a, b]) => [6 + a / 4, 6 + (b + 1) / 4]);
+  };
+  const rng = rs => rs.map(([a, b]) => fmt(a) + '-' + fmt(b)).join(' / ');
+
+  const names = [];
+  for(let r = 18; r < 30; r++) { const v = get(r, 6); if(v && v[0]) names.push([r, v[0]]); }
+  if(!names.length) throw new Error('Aucune personne trouvée dans le planning');
+  const dv = get(15, 8);
+  if(!dv || dv[0] === null) throw new Error('Date de début introuvable');
+  const serial = Math.floor(parseFloat(dv[0]));
+  const lundi = new Date(Date.UTC(1899, 11, 30) + serial * 86400000);
+
+  const personnes = names.map(([r0, nm]) => {
+    const horaires = [];
+    for(let d = 0; d < 7; d++) {
+      const r = r0 + 42 * d;
+      const chk = get(r, 6);
+      if(!chk || chk[0] !== nm) throw new Error('Structure inattendue (ligne ' + r + ')');
+      const sl = { store: [], school: [], mag: [] };
+      for(let col = 8; col < 72; col++) {
+        const v = get(r, col); const k = v ? kind(v[1]) : null;
+        if(k) sl[k].push(col - 8);
+      }
+      const store = runs(sl.store.concat(sl.mag)), school = runs(sl.school);
+      if(school.length) { const o = { e: rng(school) }; if(store.length) o.m = rng(store); horaires.push(o); }
+      else if(store.length) horaires.push(rng(store));
+      else horaires.push('Repos');
+    }
+    return { nom: nm, horaires };
+  });
+
+  // numéro de semaine ISO + libellés
+  const th = new Date(lundi.getTime()); th.setUTCDate(th.getUTCDate() + 3);
+  const w1 = new Date(Date.UTC(th.getUTCFullYear(), 0, 4));
+  const sem = 1 + Math.round(((th - w1) / 86400000 - 3 + ((w1.getUTCDay() + 6) % 7)) / 7);
+  const MOIS = ['janv','févr','mars','avr','mai','juin','juil','août','sept','oct','nov','déc'];
+  const JN = ['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
+  const jours = [], dts = [];
+  for(let d = 0; d < 7; d++) { const dd = new Date(lundi.getTime() + d * 86400000); jours.push(JN[d] + ' ' + dd.getUTCDate()); dts.push(dd); }
+  const lab = d => d.getUTCDate() + ' ' + MOIS[d.getUTCMonth()];
+  return { sem, data: { dates: lab(dts[0]) + ' – ' + lab(dts[6]), jours, personnes } };
+}
+
+async function plImporterFichier(inp) {
+  const f = inp.files && inp.files[0];
+  inp.value = '';
+  if(!f) return;
+  showToast('Lecture du planning…');
+  try {
+    const { sem, data } = await plLireFichier(await f.arrayBuffer());
+    const existe = !!PLANNING_DATA[sem];
+    if(!confirm('Planning semaine ' + sem + ' (' + data.dates + ') — ' + data.personnes.length + ' personnes.\n' + (existe ? 'Il remplacera la version actuelle.' : 'Nouvelle semaine.') + '\n\nImporter ?')) return;
+    PLANNING_DATA[sem] = data;
+    plSemaine = sem;
+    plRender();
+    if(window.planningFirebaseSave) {
+      window.planningFirebaseSave(sem, data)
+        .then(() => showToast('Semaine ' + sem + ' importée ✓'))
+        .catch(() => showToast('Importée sur cet appareil seulement (pas de connexion)'));
+    } else showToast('Importée sur cet appareil seulement');
+  } catch(e) {
+    showToast('Import impossible : ' + (e.message || e));
+  }
+}
+window.planningFirebaseUpdate = function(obj) {
+  if(!obj) return;
+  const arr = v => Array.isArray(v) ? v : Object.values(v || {});
+  Object.keys(obj).forEach(k => {
+    const w = obj[k]; if(!w || !w.personnes) return;
+    PLANNING_DATA[k] = { dates: w.dates, jours: arr(w.jours), personnes: arr(w.personnes).map(p => ({ nom: p.nom, horaires: arr(p.horaires) })) };
+  });
+  if(document.getElementById('page-planning').classList.contains('active')) plRender();
+};
 
 rvnInit();
 casseRender();
@@ -3473,6 +3623,9 @@ const lexiqueRef = ref(db, 'lexique');
 
 // ── SYNC LEXIQUE ──
 window.lexiqueFirebaseSave = (data) => set(lexiqueRef, data);
+const planningRef = ref(db, 'planning');
+window.planningFirebaseSave = (sem, data) => set(ref(db, 'planning/' + sem), data);
+onValue(planningRef, snapshot => { if(window.planningFirebaseUpdate) window.planningFirebaseUpdate(snapshot.val()); });
 const lexTrashRef = ref(db, 'lexique_corbeille');
 window.lexiqueCorbeilleFirebaseSave = (arr) => set(lexTrashRef, arr.length ? arr : null);
 onValue(lexTrashRef, snapshot => {
