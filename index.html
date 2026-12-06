@@ -1224,6 +1224,20 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
     <div id="lex-bc-modal-code"></div>
     <div id="lex-bc-modal-date" style="font-size:12px;color:var(--text3);margin-bottom:8px;"></div>
     <div id="lex-bc-modal-price" style="font-size:22px;font-weight:800;color:var(--accent);display:none;"></div>
+    <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center;">
+      <select id="lex-bc-modal-cat" style="flex:1;min-width:0;padding:11px;border-radius:10px;border:1.5px solid var(--sep);font-size:14px;background:var(--card);color:var(--text);">
+        <option value="alimentation_nourriture">Alimentation — Nourriture</option>
+        <option value="alimentation_boisson">Alimentation — Boisson</option>
+        <option value="alimentation_surgeles">Alimentation — Surgelés</option>
+        <option value="dph">DPH</option>
+        <option value="bazar">Bazar</option>
+        <option value="plantes">Plantes</option>
+        <option value="saisonnier">Saisonnier</option>
+        <option value="tdm">TDM</option>
+        <option value="textile">Textile Futura</option>
+      </select>
+      <button onclick="lexiqueDeplacer()" style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:11px 14px;font-weight:700;font-size:14px;">Déplacer</button>
+    </div>
     <button id="lex-bc-modal-photo" onclick="_lexPhotoRapide=false;lexiqueOuvrirCameraModif()" style="width:100%;margin-bottom:8px;background:#eef3ff;color:var(--accent);border:none;border-radius:10px;padding:12px;font-weight:700;font-size:15px;">📷 Ajouter / changer la photo</button>
     <button id="lex-bc-modal-close" onclick="lexiqueFermerModal()">Fermer</button>
   </div>
@@ -3436,6 +3450,7 @@ function lexiqueOuvrirModalByCle(cle, idx) {
   const it = (_lexData[cle] || [])[idx];
   if(!it) return;
   _lexModalRef = { cle, idx };
+  { const sel = document.getElementById('lex-bc-modal-cat'); if(sel) sel.value = cle; }
   const imgEl = document.getElementById('lex-bc-modal-img');
   const _ps = it.photoUrl || it.photo || ''; if(imgEl) { if(_ps) { imgEl.src = _ps; imgEl.style.display = 'block'; } else { imgEl.src=''; imgEl.style.display='none'; } }
   document.getElementById('lex-bc-modal-label').textContent = it.label || '';
@@ -3462,6 +3477,7 @@ function lexiqueOuvrirModal(idx) {
   const it = (_lexData[lexiqueCleActif()] || [])[idx];
   if(!it) return;
   _lexModalRef = { cle: lexiqueCleActif(), idx };
+  { const sel = document.getElementById('lex-bc-modal-cat'); if(sel) sel.value = lexiqueCleActif(); }
   const imgEl = document.getElementById('lex-bc-modal-img');
   const _ps = it.photoUrl || it.photo || ''; if(imgEl) { if(_ps) { imgEl.src = _ps; imgEl.style.display = 'block'; } else { imgEl.src=''; imgEl.style.display='none'; } }
   document.getElementById('lex-bc-modal-label').textContent = it.label || '';
@@ -3493,6 +3509,21 @@ function lexiqueOuvrirModal(idx) {
     svgEl.parentElement.style.display = 'none';
   }
   document.getElementById('lex-bc-modal').classList.add('open');
+}
+
+function lexiqueDeplacer() {
+  const ref = _lexModalRef; if(!ref) return;
+  const dest = document.getElementById('lex-bc-modal-cat').value;
+  if(dest === ref.cle) { showToast('Déjà dans cette catégorie'); return; }
+  const it = (_lexData[ref.cle] || [])[ref.idx];
+  if(!it) return;
+  _lexData[ref.cle].splice(ref.idx, 1);
+  if(!_lexData[dest]) _lexData[dest] = [];
+  _lexData[dest].push(it);
+  lexiqueSauvegarder();
+  lexiqueFermerModal();
+  lexiqueRendre();
+  showToast('Déplacé vers ' + (LEX_CAT_NOMS[dest] || dest) + ' ✓');
 }
 
 function lexiqueFermerModal() {
