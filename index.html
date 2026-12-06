@@ -784,6 +784,18 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
           <img id="lex-add-photo-preview" src="" alt=""/>
           <button type="button" id="lex-add-photo-del" onclick="lexiqueEffacerPhotoAjout()" style="display:none;background:var(--red,#e53e3e);border:none;border-radius:8px;color:#fff;font-size:12px;font-weight:700;padding:5px 9px;cursor:pointer;">✕</button>
         </div>
+        <select id="lex-inp-cat" style="width:100%;padding:12px;border-radius:10px;border:1.5px solid var(--sep);font-size:15px;background:var(--card);color:var(--text);margin-bottom:8px;">
+          <option value="">— Choisir la catégorie (obligatoire) —</option>
+          <option value="alimentation_nourriture">Alimentation — Nourriture</option>
+          <option value="alimentation_boisson">Alimentation — Boisson</option>
+          <option value="alimentation_surgeles">Alimentation — Surgelés</option>
+          <option value="dph">DPH</option>
+          <option value="bazar">Bazar</option>
+          <option value="plantes">Plantes</option>
+          <option value="saisonnier">Saisonnier</option>
+          <option value="tdm">TDM</option>
+          <option value="textile">Textile Futura</option>
+        </select>
         <input id="lex-inp-label" type="text" placeholder="Intitulé (nom du produit)" autocomplete="off"/>
         <div class="lex-add-row">
           <input id="lex-inp-code" type="text" inputmode="numeric" placeholder="Code article (EAN)" autocomplete="off"/>
@@ -2982,7 +2994,8 @@ function lexiqueAjouter() {
   const code  = document.getElementById('lex-inp-code').value.trim();
   const price = document.getElementById('lex-inp-price').value.trim().replace(',','.');
   if(!label && !code) { showToast('Remplis au moins l\'intitulé'); return; }
-  const cle   = lexiqueCleActif();
+  const cle   = document.getElementById('lex-inp-cat').value;
+  if(!cle) { showToast('Choisis d\'abord la catégorie'); document.getElementById('lex-inp-cat').focus(); return; }
   const entry = { label, code, price };
   if(_lexPendingPhoto) entry.photo = _lexPendingPhoto;
   if(!_lexData[cle]) _lexData[cle] = [];
@@ -2991,6 +3004,7 @@ function lexiqueAjouter() {
   document.getElementById('lex-inp-label').value = '';
   document.getElementById('lex-inp-code').value  = '';
   document.getElementById('lex-inp-price').value = '';
+  document.getElementById('lex-inp-cat').value = '';
   lexiqueEffacerPhotoAjout();
   lexiqueRendre();
   showToast('Article ajouté');
