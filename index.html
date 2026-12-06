@@ -2953,6 +2953,7 @@ async function plLireFichier(buf) {
     const v = cell.getElementsByTagNameNS(NS, 'v')[0];
     let val = null;
     if(v) val = cell.getAttribute('t') === 's' ? ss[parseInt(v.textContent, 10)] : v.textContent;
+    else if(cell.getAttribute('t') === 'inlineStr') val = cell.textContent;
     c[row + ',' + col] = [val, fill];
   }
   const get = (r, k) => c[r + ',' + k];
@@ -2980,7 +2981,7 @@ async function plLireFichier(buf) {
   const rng = rs => rs.map(([a, b]) => fmt(a) + '-' + fmt(b)).join(' / ');
 
   const names = [];
-  for(let r = 18; r < 30; r++) { const v = get(r, 6); if(v && v[0]) names.push([r, v[0]]); }
+  for(let r = 17; r < 30; r++) { const v = get(r, 6); if(v && v[0] && String(v[0]).trim() && !/^pr[ée]nom$/i.test(String(v[0]).trim())) names.push([r, v[0]]); }
   if(!names.length) throw new Error('Aucune personne trouvée dans le planning');
   const dv = get(15, 8);
   if(!dv || dv[0] === null) throw new Error('Date de début introuvable');
