@@ -1,4 +1,4 @@
-const CACHE = 'noz-etiq-v67';
+const CACHE = 'noz-etiq-v68';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -15,7 +15,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   // Réseau EN PRIORITÉ — cache uniquement si réseau indisponible
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-store' })
       .then(resp => {
         // Mettre en cache la nouvelle version
         if(resp && resp.status === 200 && e.request.method === 'GET') {

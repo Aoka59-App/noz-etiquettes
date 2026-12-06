@@ -1232,7 +1232,21 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 <script>
 // ── PWA Service Worker ──
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.register('sw.js').catch(()=>{});
+  const _hadSW = !!navigator.serviceWorker.controller;
+  let _swReload = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // Nouvelle version prise en charge : on recharge une seule fois
+    if(!_hadSW || _swReload) return;
+    _swReload = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    const verifier = () => { try { reg.update(); } catch(e) {} };
+    verifier();
+    document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') verifier(); });
+    window.addEventListener('focus', verifier);
+    setInterval(verifier, 5 * 60 * 1000);
+  }).catch(()=>{});
 }
 
 // ── Install prompt ──
