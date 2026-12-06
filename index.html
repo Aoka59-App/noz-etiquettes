@@ -458,6 +458,9 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
   animation: scanline 1.8s ease-in-out infinite;
 }
 @keyframes scanline { 0%,100%{top:4px} 50%{top:calc(100% - 6px)} }
+.photo .scanner-cadre { aspect-ratio: 1/1; width: 78%; }
+.photo .scanner-ligne { display: none; }
+.photo-full .scanner-cadre { display: none; }
 .scanner-hint {
   margin-top: 20px; color:#fff; font-size:14px; font-weight:500;
   text-align:center; opacity:.85;
@@ -1998,7 +2001,7 @@ function fermerScanner() {
   if(scannerStream) { scannerStream.getTracks().forEach(t=>t.stop()); scannerStream=null; }
   const video = document.getElementById('scanner-video');
   if(video) video.srcObject = null;
-  document.getElementById('scanner-overlay').classList.remove('active');
+  document.getElementById('scanner-overlay').classList.remove('active','photo','photo-full');
   const shutter = document.getElementById('scanner-shutter'); if(shutter) shutter.style.display = 'none';
   const hint = document.querySelector('.scanner-hint'); if(hint) hint.textContent = 'Placez le code-barres dans le cadre';
   const status = document.getElementById('scanner-status'); if(status) status.style.display = '';
@@ -2823,9 +2826,27 @@ function plSemaineCourante() {
   const w1 = new Date(d.getFullYear(), 0, 4);
   return 1 + Math.round(((d - w1) / 86400000 - 3 + (w1.getDay() + 6) % 7) / 7);
 }
+const _plSupprimes = new Set();
 function plSemainesListe() {
   const set = new Set(PLANNING_SEMAINES.concat(Object.keys(PLANNING_DATA).map(Number)));
+  _plSupprimes.forEach(n => set.delete(n));
   return [...set].sort((a,b)=>a-b);
+}
+function plSupprimerSemaine() {
+  const n = plSemaine;
+  if(n === null || !PLANNING_DATA[n]) return;
+  pinDemander(() => {
+    if(!confirm('Supprimer définitivement le planning de la semaine ' + n + ' ?')) return;
+    _plSupprimes.add(n);
+    delete PLANNING_DATA[n];
+    plSemaine = null;
+    plRender();
+    if(window.planningFirebaseSupprimer) {
+      window.planningFirebaseSupprimer(n)
+        .then(() => showToast('Semaine ' + n + ' supprimée'))
+        .catch(() => showToast('Supprimée sur cet appareil seulement'));
+    }
+  }, 'Code pour supprimer la semaine ' + n);
 }
 function plSetView(v) {
   plView = v;
@@ -2854,7 +2875,7 @@ function plRender() {
     return;
   }
   const jours = data.jours || [];
-  const entete = data.dates ? `<div style="font-size:13px;color:var(--text2);margin:0 4px 8px;">${esc(data.dates)}</div>` : '';
+  const entete = `<div style="display:flex;align-items:center;justify-content:space-between;margin:0 4px 8px;"><span style="font-size:13px;color:var(--text2);">${esc(data.dates || '')}</span><button onclick="plSupprimerSemaine()" style="background:#fdecea;color:var(--red);border:none;border-radius:10px;padding:6px 12px;font-size:13px;font-weight:700;">🗑 Supprimer S${plSemaine}</button></div>`;
   const isEco = h => h && typeof h === 'object';
   const isOff = h => !isEco(h) && (!h || /^(repos|off|-|—|congé|cp)$/i.test(String(h).trim()));
   const fmt = t => esc(t).replace(/(\d+)h(?=-|\s|$)/g,'$1').split(' / ').map(x=>`<span class="r">${x}</span>`).join('');
@@ -3028,6 +3049,7 @@ async function plImporterFichier(inp) {
     const { sem, data } = await plLireFichier(await f.arrayBuffer());
     const existe = !!PLANNING_DATA[sem];
     if(!confirm('Planning semaine ' + sem + ' (' + data.dates + ') — ' + data.personnes.length + ' personnes.\n' + (existe ? 'Il remplacera la version actuelle.' : 'Nouvelle semaine.') + '\n\nImporter ?')) return;
+    _plSupprimes.delete(sem);
     PLANNING_DATA[sem] = data;
     plSemaine = sem;
     plRender();
@@ -3044,7 +3066,10 @@ window.planningFirebaseUpdate = function(obj) {
   if(!obj) return;
   const arr = v => Array.isArray(v) ? v : Object.values(v || {});
   Object.keys(obj).forEach(k => {
-    const w = obj[k]; if(!w || !w.personnes) return;
+    const w = obj[k];
+    if(w && w.supprime) { _plSupprimes.add(Number(k)); delete PLANNING_DATA[k]; return; }
+    if(!w || !w.personnes) return;
+    _plSupprimes.delete(Number(k));
     PLANNING_DATA[k] = { dates: w.dates, jours: arr(w.jours), personnes: arr(w.personnes).map(p => ({ nom: p.nom, horaires: arr(p.horaires) })) };
   });
   if(document.getElementById('page-planning').classList.contains('active')) plRender();
@@ -3081,11 +3106,11 @@ function lexSaveOuvrir(code, price, photo) {
   if(photo) {
     const im = new Image();
     im.onload = () => {
-      const k = Math.min(1, 200 / Math.max(im.width, im.height));
+      const k = Math.min(1, 320 / Math.max(im.width, im.height));
       const c = document.createElement('canvas');
       c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
       c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-      _lexSavePhoto = c.toDataURL('image/jpeg', 0.4);
+      _lexSavePhoto = c.toDataURL('image/jpeg', 0.6);
     };
     im.src = photo;
   }
@@ -3222,10 +3247,18 @@ window.lexiqueCorbeilleUpdate = function(arr) {
   if(document.getElementById('lex-trash-modal').style.display === 'flex') lexiqueCorbeilleRendre();
 };
 const LEX_PIN = '0418';
+let _pinAction = null;
 function lexiqueCorbeilleOuvrir() {
+  pinDemander(() => {
+    lexiqueCorbeilleRendre();
+    document.getElementById('lex-trash-modal').style.display = 'flex';
+  });
+}
+function pinDemander(action, titre) {
+  _pinAction = action;
   const inp = document.getElementById('lex-pin-input');
   inp.value = '';
-  document.getElementById('lex-pin-msg').textContent = 'Entre le code à 4 chiffres';
+  document.getElementById('lex-pin-msg').textContent = titre || 'Entre le code à 4 chiffres';
   document.getElementById('lex-pin-modal').style.display = 'flex';
   setTimeout(() => inp.focus(), 150);
 }
@@ -3236,8 +3269,8 @@ function lexiquePinSaisie() {
   if(inp.value === LEX_PIN) {
     lexiquePinFermer();
     inp.value = '';
-    lexiqueCorbeilleRendre();
-    document.getElementById('lex-trash-modal').style.display = 'flex';
+    const act = _pinAction; _pinAction = null;
+    if(act) act();
   } else {
     inp.value = '';
     document.getElementById('lex-pin-msg').textContent = 'Code incorrect, réessaie';
@@ -3463,18 +3496,14 @@ function lexiqueOuvrirCameraAjout() {
   if(hint) hint.textContent = 'Cadrez l\'article puis appuyez sur ⚪';
   const status = document.getElementById('scanner-status');
   if(status) status.style.display = 'none';
+  document.getElementById('scanner-overlay').classList.add('photo');
   ouvrirScanner('photo-lexique');
 }
 
 function lexiqueCapturePhoto() {
   const video = document.getElementById('scanner-video');
-  const MAX = 200;
-  const canvas = document.createElement('canvas');
-  let w = video.videoWidth, h = video.videoHeight;
-  if(w > MAX) { h = Math.round(h * MAX / w); w = MAX; }
-  canvas.width = w; canvas.height = h;
-  canvas.getContext('2d').drawImage(video, 0, 0, w, h);
-  _lexPendingPhoto = canvas.toDataURL('image/jpeg', 0.4);
+  if(!video.videoWidth) return;
+  _lexPendingPhoto = scannerCaptureZone(320, 0.6);
   fermerScanner();
   const prev = document.getElementById('lex-add-photo-preview');
   const del  = document.getElementById('lex-add-photo-del');
@@ -3497,19 +3526,14 @@ function lexiqueOuvrirCameraModif() {
   const status = document.getElementById('scanner-status');
   if(status) status.style.display = 'none';
   document.getElementById('lex-bc-modal').classList.remove('open');
+  document.getElementById('scanner-overlay').classList.add('photo');
   ouvrirScanner('photo-lexique-modif');
 }
 
 function lexiqueCapturePhotoModif() {
   const video = document.getElementById('scanner-video');
   if(!video.videoWidth) return;
-  const MAX = 200;
-  const canvas = document.createElement('canvas');
-  let w = video.videoWidth, h = video.videoHeight;
-  if(w > MAX) { h = Math.round(h * MAX / w); w = MAX; }
-  canvas.width = w; canvas.height = h;
-  canvas.getContext('2d').drawImage(video, 0, 0, w, h);
-  const photo = canvas.toDataURL('image/jpeg', 0.4);
+  const photo = scannerCaptureZone(320, 0.6);
   fermerScanner();
   const ref = _lexModalRef;
   const it = ref && (_lexData[ref.cle] || [])[ref.idx];
@@ -3531,6 +3555,27 @@ function lexiqueEffacerPhotoAjout() {
   if(del)  { del.style.display = 'none'; }
 }
 
+// Capture exactement ce qui est visible à l'écran (cadre carré en mode photo, sinon tout l'écran)
+function scannerCaptureZone(maxPx, qualite) {
+  const video = document.getElementById('scanner-video');
+  const overlay = document.getElementById('scanner-overlay');
+  const vr = video.getBoundingClientRect();
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const scale = Math.max(vr.width / vw, vr.height / vh);
+  const offX = (vr.width - vw * scale) / 2, offY = (vr.height - vh * scale) / 2;
+  let rect = vr;
+  if(overlay.classList.contains('photo')) rect = document.querySelector('.scanner-cadre').getBoundingClientRect();
+  let sx = (rect.left - vr.left - offX) / scale, sy = (rect.top - vr.top - offY) / scale;
+  let sw = rect.width / scale, sh = rect.height / scale;
+  sx = Math.max(0, sx); sy = Math.max(0, sy);
+  sw = Math.min(vw - sx, sw); sh = Math.min(vh - sy, sh);
+  const k = Math.min(1, maxPx / Math.max(sw, sh));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(sw * k); canvas.height = Math.round(sh * k);
+  canvas.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', qualite);
+}
+
 function scannerShutterCapture() {
   if(scannerTarget === 'photo-lexique') lexiqueCapturePhoto();
   else if(scannerTarget === 'photo-lexique-modif') lexiqueCapturePhotoModif();
@@ -3545,20 +3590,14 @@ function caisseOuvrirCamera() {
   if(hint) hint.textContent = 'Cadrez l\'article puis appuyez sur ⚪';
   const status = document.getElementById('scanner-status');
   if(status) status.style.display = 'none';
+  document.getElementById('scanner-overlay').classList.add('photo-full');
   ouvrirScanner('photo-caisse');
 }
 
 function caisseCapturePhoto() {
   const video = document.getElementById('scanner-video');
   if(!video.videoWidth) return;
-  const MAX = 900;
-  let w = video.videoWidth, h = video.videoHeight;
-  const k = Math.min(1, MAX / Math.max(w, h));
-  w = Math.round(w * k); h = Math.round(h * k);
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  canvas.getContext('2d').drawImage(video, 0, 0, w, h);
-  const photo = canvas.toDataURL('image/jpeg', 0.6);
+  const photo = scannerCaptureZone(900, 0.6);
   fermerScanner();
   if(window.caisseEnvoyerPhoto) window.caisseEnvoyerPhoto(photo);
   else showToast('Pas de connexion');
@@ -3626,6 +3665,7 @@ const lexiqueRef = ref(db, 'lexique');
 window.lexiqueFirebaseSave = (data) => set(lexiqueRef, data);
 const planningRef = ref(db, 'planning');
 window.planningFirebaseSave = (sem, data) => set(ref(db, 'planning/' + sem), data);
+window.planningFirebaseSupprimer = (sem) => set(ref(db, 'planning/' + sem), { supprime: true });
 onValue(planningRef, snapshot => { if(window.planningFirebaseUpdate) window.planningFirebaseUpdate(snapshot.val()); });
 const lexTrashRef = ref(db, 'lexique_corbeille');
 window.lexiqueCorbeilleFirebaseSave = (arr) => set(lexTrashRef, arr.length ? arr : null);
