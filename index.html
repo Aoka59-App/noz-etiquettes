@@ -1193,7 +1193,9 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
     <div id="lex-bc-modal-svg"><svg id="lex-bc-modal-barcode"></svg></div>
     <div id="lex-bc-modal-label"></div>
     <div id="lex-bc-modal-code"></div>
+    <div id="lex-bc-modal-date" style="font-size:12px;color:var(--text3);margin-bottom:8px;"></div>
     <div id="lex-bc-modal-price" style="font-size:22px;font-weight:800;color:var(--accent);display:none;"></div>
+    <button id="lex-bc-modal-photo" onclick="_lexPhotoRapide=false;lexiqueOuvrirCameraModif()" style="width:100%;margin-bottom:8px;background:#eef3ff;color:var(--accent);border:none;border-radius:10px;padding:12px;font-weight:700;font-size:15px;">📷 Ajouter / changer la photo</button>
     <button id="lex-bc-modal-close" onclick="lexiqueFermerModal()">Fermer</button>
   </div>
 </div>
@@ -1939,7 +1941,7 @@ function scannerLoop() {
         const flash = document.getElementById('scanner-flash');
         flash.classList.add('flash');
         setTimeout(()=>flash.classList.remove('flash'), 200);
-        if(scannerTarget === 'photo-lexique' || scannerTarget === 'photo-caisse') { return; }
+        if(scannerTarget === 'photo-lexique' || scannerTarget === 'photo-lexique-modif' || scannerTarget === 'photo-caisse') { return; }
         bipScan();
         fermerScanner();
 
@@ -2928,7 +2930,7 @@ function lexSaveConfirmer() {
   const cle   = document.getElementById('lex-save-cat').value;
   if(!label) { document.getElementById('lex-save-label').focus(); return; }
   if(!_lexData[cle]) _lexData[cle] = [];
-  const entry = { label, code: _lexSaveCode, price: (isNaN(_lexSavePrice) ? '' : String(_lexSavePrice)) };
+  const entry = { label, code: _lexSaveCode, price: (isNaN(_lexSavePrice) ? '' : String(_lexSavePrice)), date: lexDateJour() };
   if(_lexSavePhoto) entry.photo = _lexSavePhoto;
   _lexData[cle].push(entry);
   lexiqueSauvegarder();
@@ -2951,6 +2953,9 @@ window.lexiqueImportSiVide = async function() {
     showToast('Ancien lexique importé ✓');
   } catch(e) {}
 };
+
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function lexDateJour() { return new Date().toLocaleDateString('fr-FR'); }
 
 function lexiqueSauvegarder() {
   localStorage.setItem(LEX_KEY, JSON.stringify(_lexData));
@@ -2996,7 +3001,7 @@ function lexiqueAjouter() {
   if(!label && !code) { showToast('Remplis au moins l\'intitulé'); return; }
   const cle   = document.getElementById('lex-inp-cat').value;
   if(!cle) { showToast('Choisis d\'abord la catégorie'); document.getElementById('lex-inp-cat').focus(); return; }
-  const entry = { label, code, price };
+  const entry = { label, code, price, date: lexDateJour() };
   if(_lexPendingPhoto) entry.photo = _lexPendingPhoto;
   if(!_lexData[cle]) _lexData[cle] = [];
   _lexData[cle].push(entry);
@@ -3066,6 +3071,7 @@ function lexiqueRendre() {
         const hl = (str) => str.replace(new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi'), '<mark style="background:var(--accent2);border-radius:2px;padding:0 1px;">$1</mark>');
         html += `<div class="lex-item" onclick="lexiqueOuvrirModalByCle('${cleEsc}',${realIdx})">
           <button class="lex-item-del" onclick="event.stopPropagation();lexiqueSupprimer('${cleEsc}',${realIdx});lexiqueRendre();" title="Supprimer">×</button>
+          <button onclick="event.stopPropagation();lexiquePhotoRapide('${cleEsc}',${realIdx})" title="Photo" style="float:right;margin-right:34px;background:#eef3ff;border:none;border-radius:10px;width:34px;height:34px;font-size:16px;cursor:pointer;">📷</button>
           ${it.label ? `<div class="lex-item-label">${hl(labelEsc)}</div>` : ''}
           <div style="display:flex;gap:12px;align-items:center;margin-top:3px;">
             ${it.code  ? `<div class="lex-item-code">${hl(codeEsc)}</div>` : ''}
@@ -3092,6 +3098,7 @@ function lexiqueRendre() {
     const photoSrc = it.photoUrl || it.photo || '';
     return `<div class="lex-item" onclick="lexiqueOuvrirModal(${realIdx})" style="${photoSrc ? 'display:flex;gap:10px;align-items:center;padding:10px 44px 10px 10px;' : ''}">
       <button class="lex-item-del" onclick="event.stopPropagation();lexiqueSupprimer('${cleEsc}',${realIdx})" title="Supprimer">×</button>
+      <button onclick="event.stopPropagation();lexiquePhotoRapide('${cleEsc}',${realIdx})" title="Photo" style="flex-shrink:0;background:#eef3ff;border:none;border-radius:10px;width:38px;height:38px;font-size:18px;cursor:pointer;">📷</button>
       ${photoSrc ? `<img class="lex-item-thumb" src="${photoSrc}" alt=""/>` : ''}
       <div style="flex:1;min-width:0;">
         ${it.label ? `<div class="lex-item-label">${labelEsc}</div>` : ''}
@@ -3099,6 +3106,7 @@ function lexiqueRendre() {
           ${it.code  ? `<div class="lex-item-code">${codeEsc}</div>` : ''}
           ${priceTxt ? `<div class="lex-item-price">${priceTxt}</div>` : ''}
         </div>
+        ${it.date ? `<div style="font-size:11px;color:var(--text3);margin-top:3px;">Ajouté le ${esc(it.date)}</div>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -3110,12 +3118,15 @@ function lexiqueEffacerRecherche() {
   lexiqueRendre();
 }
 
+let _lexModalRef = null;
 function lexiqueOuvrirModalByCle(cle, idx) {
   const it = (_lexData[cle] || [])[idx];
   if(!it) return;
+  _lexModalRef = { cle, idx };
   const imgEl = document.getElementById('lex-bc-modal-img');
   const _ps = it.photoUrl || it.photo || ''; if(imgEl) { if(_ps) { imgEl.src = _ps; imgEl.style.display = 'block'; } else { imgEl.src=''; imgEl.style.display='none'; } }
   document.getElementById('lex-bc-modal-label').textContent = it.label || '';
+  document.getElementById('lex-bc-modal-date').textContent = it.date ? 'Ajouté le ' + it.date : '';
   document.getElementById('lex-bc-modal-code').textContent  = '';
   const priceEl  = document.getElementById('lex-bc-modal-price');
   const priceNum = parseFloat((it.price||'').replace(',','.'));
@@ -3137,9 +3148,11 @@ function lexiqueOuvrirModalByCle(cle, idx) {
 function lexiqueOuvrirModal(idx) {
   const it = (_lexData[lexiqueCleActif()] || [])[idx];
   if(!it) return;
+  _lexModalRef = { cle: lexiqueCleActif(), idx };
   const imgEl = document.getElementById('lex-bc-modal-img');
   const _ps = it.photoUrl || it.photo || ''; if(imgEl) { if(_ps) { imgEl.src = _ps; imgEl.style.display = 'block'; } else { imgEl.src=''; imgEl.style.display='none'; } }
   document.getElementById('lex-bc-modal-label').textContent = it.label || '';
+  document.getElementById('lex-bc-modal-date').textContent = it.date ? 'Ajouté le ' + it.date : '';
   document.getElementById('lex-bc-modal-code').textContent  = '';
   const priceEl = document.getElementById('lex-bc-modal-price');
   const priceNum = parseFloat((it.price||'').replace(',','.'));
@@ -3203,6 +3216,47 @@ function lexiqueCapturePhoto() {
   if(del)  { del.style.display = ''; }
 }
 
+let _lexPhotoRapide = false;
+function lexiquePhotoRapide(cle, idx) {
+  _lexModalRef = { cle, idx };
+  _lexPhotoRapide = true;
+  lexiqueOuvrirCameraModif();
+}
+
+function lexiqueOuvrirCameraModif() {
+  const shutter = document.getElementById('scanner-shutter');
+  if(shutter) shutter.style.display = 'block';
+  const hint = document.querySelector('.scanner-hint');
+  if(hint) hint.textContent = 'Cadrez l\'article puis appuyez sur ⚪';
+  const status = document.getElementById('scanner-status');
+  if(status) status.style.display = 'none';
+  document.getElementById('lex-bc-modal').classList.remove('open');
+  ouvrirScanner('photo-lexique-modif');
+}
+
+function lexiqueCapturePhotoModif() {
+  const video = document.getElementById('scanner-video');
+  if(!video.videoWidth) return;
+  const MAX = 200;
+  const canvas = document.createElement('canvas');
+  let w = video.videoWidth, h = video.videoHeight;
+  if(w > MAX) { h = Math.round(h * MAX / w); w = MAX; }
+  canvas.width = w; canvas.height = h;
+  canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+  const photo = canvas.toDataURL('image/jpeg', 0.4);
+  fermerScanner();
+  const ref = _lexModalRef;
+  const it = ref && (_lexData[ref.cle] || [])[ref.idx];
+  if(!it) { showToast('Article introuvable'); return; }
+  it.photo = photo;
+  delete it.photoUrl;
+  lexiqueSauvegarder();
+  lexiqueRendre();
+  showToast('Photo enregistrée ✓');
+  if(!_lexPhotoRapide) lexiqueOuvrirModalByCle(ref.cle, ref.idx);
+  _lexPhotoRapide = false;
+}
+
 function lexiqueEffacerPhotoAjout() {
   _lexPendingPhoto = null;
   const prev = document.getElementById('lex-add-photo-preview');
@@ -3213,6 +3267,7 @@ function lexiqueEffacerPhotoAjout() {
 
 function scannerShutterCapture() {
   if(scannerTarget === 'photo-lexique') lexiqueCapturePhoto();
+  else if(scannerTarget === 'photo-lexique-modif') lexiqueCapturePhotoModif();
   else if(scannerTarget === 'photo-caisse') caisseCapturePhoto();
 }
 
