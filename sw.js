@@ -1,4 +1,4 @@
-const CACHE = 'noz-etiq-v61';
+const CACHE = 'noz-etiq-v63';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

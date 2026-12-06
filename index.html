@@ -735,7 +735,8 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
       <!-- Statut sync -->
       <div style="display:flex;align-items:center;gap:7px;margin-bottom:10px;">
         <div id="lex-sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--text3);flex-shrink:0;transition:background .4s;"></div>
-        <span style="font-size:12px;color:var(--text3);">Synchronisation cloud</span>
+        <span style="font-size:12px;color:var(--text3);flex:1;">Synchronisation cloud</span>
+        <button id="lex-trash-btn" onclick="lexiqueCorbeilleOuvrir()" style="background:var(--card);border:1px solid var(--sep);border-radius:10px;padding:6px 12px;font-size:13px;font-weight:600;color:var(--text2);cursor:pointer;">🗑 Historique (0)</button>
       </div>
 
       <!-- Catégories -->
@@ -1182,6 +1183,29 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
     <div class="lex-save-btns">
       <button class="btn-skip" onclick="lexSaveIgnorer()">Ignorer</button>
       <button class="btn-confirm" onclick="lexSaveConfirmer()">Ajouter ✓</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ CODE HISTORIQUE ══ -->
+<div id="lex-pin-modal" onclick="lexiquePinFermer()" style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;">
+  <div onclick="event.stopPropagation()" style="background:var(--bg);width:82%;max-width:320px;border-radius:18px;padding:20px;text-align:center;">
+    <h3 style="margin:0 0 6px;">🔒 Code requis</h3>
+    <div id="lex-pin-msg" style="font-size:13px;color:var(--text3);margin-bottom:12px;">Entre le code à 4 chiffres</div>
+    <input id="lex-pin-input" type="password" inputmode="numeric" maxlength="4" autocomplete="off" oninput="lexiquePinSaisie()" style="width:100%;box-sizing:border-box;text-align:center;font-size:28px;letter-spacing:12px;padding:12px;border-radius:12px;border:1.5px solid var(--sep);background:var(--card);color:var(--text);">
+    <button onclick="lexiquePinFermer()" style="width:100%;margin-top:12px;background:var(--card);border:1px solid var(--sep);border-radius:10px;padding:10px;font-weight:700;">Annuler</button>
+  </div>
+</div>
+
+<!-- ══ HISTORIQUE DES SUPPRESSIONS ══ -->
+<div id="lex-trash-modal" onclick="lexiqueCorbeilleFermer()" style="position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center;">
+  <div onclick="event.stopPropagation()" style="background:var(--bg);width:100%;max-width:560px;max-height:80vh;overflow-y:auto;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + var(--safe-bot));">
+    <h3 style="margin:0 0 4px;">🗑 Articles supprimés</h3>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:12px;">Touche « Remettre » pour le replacer dans sa catégorie.</div>
+    <div id="lex-trash-list"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button onclick="lexiqueCorbeilleVider()" style="flex:1;background:#fdecea;color:var(--red);border:none;border-radius:10px;padding:12px;font-weight:700;">Tout effacer</button>
+      <button onclick="lexiqueCorbeilleFermer()" style="flex:1;background:var(--card);border:1px solid var(--sep);border-radius:10px;padding:12px;font-weight:700;">Fermer</button>
     </div>
   </div>
 </div>
@@ -3016,10 +3040,101 @@ function lexiqueAjouter() {
 }
 
 function lexiqueSupprimer(cle, idx) {
-  _lexData[cle].splice(idx, 1);
+  const removed = _lexData[cle].splice(idx, 1)[0];
+  if(removed) {
+    _lexTrash.unshift({ cle, item: removed, quand: new Date().toLocaleDateString('fr-FR') + ' ' + new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}) });
+    if(_lexTrash.length > 300) _lexTrash.length = 300;
+    lexiqueCorbeilleSauver();
+  }
   lexiqueSauvegarder();
   lexiqueRendre();
 }
+
+// ── Historique des suppressions ──
+const LEX_TRASH_KEY = 'noz-lexique-corbeille';
+let _lexTrash = (function(){ try { const d = JSON.parse(localStorage.getItem(LEX_TRASH_KEY)||'[]'); return Array.isArray(d) ? d : []; } catch(e) { return []; } })();
+const LEX_CAT_NOMS = { alimentation_nourriture:'Alimentation · Nourriture', alimentation_boisson:'Alimentation · Boisson', alimentation_surgeles:'Alimentation · Surgelés', dph:'DPH', bazar:'Bazar', plantes:'Plantes', saisonnier:'Saisonnier', tdm:'TDM', textile:'Textile Futura' };
+
+function lexiqueCorbeilleSauver() {
+  localStorage.setItem(LEX_TRASH_KEY, JSON.stringify(_lexTrash));
+  if(window.lexiqueCorbeilleFirebaseSave) window.lexiqueCorbeilleFirebaseSave(_lexTrash);
+  lexiqueCorbeilleCompteur();
+}
+function lexiqueCorbeilleCompteur() {
+  const b = document.getElementById('lex-trash-btn');
+  if(b) b.textContent = '🗑 Historique (' + _lexTrash.length + ')';
+}
+window.lexiqueCorbeilleUpdate = function(arr) {
+  _lexTrash = Array.isArray(arr) ? arr : Object.values(arr || {});
+  localStorage.setItem(LEX_TRASH_KEY, JSON.stringify(_lexTrash));
+  lexiqueCorbeilleCompteur();
+  if(document.getElementById('lex-trash-modal').style.display === 'flex') lexiqueCorbeilleRendre();
+};
+const LEX_PIN = '0418';
+function lexiqueCorbeilleOuvrir() {
+  const inp = document.getElementById('lex-pin-input');
+  inp.value = '';
+  document.getElementById('lex-pin-msg').textContent = 'Entre le code à 4 chiffres';
+  document.getElementById('lex-pin-modal').style.display = 'flex';
+  setTimeout(() => inp.focus(), 150);
+}
+function lexiquePinFermer() { document.getElementById('lex-pin-modal').style.display = 'none'; }
+function lexiquePinSaisie() {
+  const inp = document.getElementById('lex-pin-input');
+  if(inp.value.length < 4) return;
+  if(inp.value === LEX_PIN) {
+    lexiquePinFermer();
+    inp.value = '';
+    lexiqueCorbeilleRendre();
+    document.getElementById('lex-trash-modal').style.display = 'flex';
+  } else {
+    inp.value = '';
+    document.getElementById('lex-pin-msg').textContent = 'Code incorrect, réessaie';
+  }
+}
+function lexiqueCorbeilleFermer() { document.getElementById('lex-trash-modal').style.display = 'none'; }
+function lexiqueCorbeilleRendre() {
+  const el = document.getElementById('lex-trash-list');
+  if(!_lexTrash.length) { el.innerHTML = '<p class="empty-state">Aucun article supprimé</p>'; return; }
+  el.innerHTML = _lexTrash.map((t, i) => {
+    const it = t.item || {};
+    const photo = it.photoUrl || it.photo || '';
+    return `<div style="background:var(--card);border-radius:12px;padding:10px;margin-bottom:8px;display:flex;gap:10px;align-items:center;">
+      ${photo ? `<img src="${photo}" style="width:44px;height:44px;border-radius:8px;object-fit:cover;">` : ''}
+      <div style="flex:1;min-width:0;">
+        <div style="font-weight:700;font-size:14px;">${esc(it.label || '(sans nom)')}</div>
+        <div style="font-size:12px;color:var(--text2);font-family:monospace;">${esc(it.code || '')}</div>
+        <div style="font-size:11px;color:var(--text3);">${esc(LEX_CAT_NOMS[t.cle] || t.cle || '')} · supprimé le ${esc(t.quand || '')}</div>
+      </div>
+      <button onclick="lexiqueCorbeilleRestaurer(${i})" style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:8px 10px;font-weight:700;font-size:13px;">Remettre</button>
+      <button onclick="lexiqueCorbeilleEffacer(${i})" style="background:#fdecea;color:var(--red);border:none;border-radius:10px;padding:8px 10px;font-weight:700;font-size:13px;">✕</button>
+    </div>`;
+  }).join('');
+}
+function lexiqueCorbeilleRestaurer(i) {
+  const t = _lexTrash[i]; if(!t) return;
+  const cle = LEX_CATS.includes(t.cle) ? t.cle : 'bazar';
+  if(!_lexData[cle]) _lexData[cle] = [];
+  _lexData[cle].push(t.item);
+  _lexTrash.splice(i, 1);
+  lexiqueSauvegarder();
+  lexiqueCorbeilleSauver();
+  lexiqueCorbeilleRendre();
+  lexiqueRendre();
+  showToast('Article remis dans ' + (LEX_CAT_NOMS[cle] || cle) + ' ✓');
+}
+function lexiqueCorbeilleEffacer(i) {
+  _lexTrash.splice(i, 1);
+  lexiqueCorbeilleSauver();
+  lexiqueCorbeilleRendre();
+}
+function lexiqueCorbeilleVider() {
+  if(!_lexTrash.length || !confirm('Effacer définitivement tout l\'historique ?')) return;
+  _lexTrash = [];
+  lexiqueCorbeilleSauver();
+  lexiqueCorbeilleRendre();
+}
+lexiqueCorbeilleCompteur();
 
 let _lexSort = 'default';
 function lexiqueSetTri(tri) {
@@ -3358,6 +3473,11 @@ const lexiqueRef = ref(db, 'lexique');
 
 // ── SYNC LEXIQUE ──
 window.lexiqueFirebaseSave = (data) => set(lexiqueRef, data);
+const lexTrashRef = ref(db, 'lexique_corbeille');
+window.lexiqueCorbeilleFirebaseSave = (arr) => set(lexTrashRef, arr.length ? arr : null);
+onValue(lexTrashRef, snapshot => {
+  if(window.lexiqueCorbeilleUpdate) window.lexiqueCorbeilleUpdate(snapshot.val());
+});
 onValue(lexiqueRef, snapshot => {
   const data = snapshot.val();
   if(data && window.lexiqueFirebaseUpdate) window.lexiqueFirebaseUpdate(data);
