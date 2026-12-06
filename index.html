@@ -1021,8 +1021,7 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
       </div>
 
       <!-- Photo de l'article -->
-      <input type="file" id="caisse-photo-input" accept="image/*" capture="environment" style="display:none" onchange="caissePhotoPrise(this)">
-      <button class="scan-btn-main" onclick="document.getElementById('caisse-photo-input').click()" style="margin-bottom:8px;">
+      <button class="scan-btn-main" onclick="caisseOuvrirCamera()" style="margin-bottom:8px;">
         <svg width="24" height="24" viewBox="0 0 26 26" fill="none">
           <path d="M3.5 9.5A2 2 0 0 1 5.5 7.5h2.2l1.3-2h8l1.3 2h2.2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
           <circle cx="13" cy="14" r="3.6" stroke="currentColor" stroke-width="2"/>
@@ -1928,7 +1927,7 @@ function scannerLoop() {
         const flash = document.getElementById('scanner-flash');
         flash.classList.add('flash');
         setTimeout(()=>flash.classList.remove('flash'), 200);
-        if(scannerTarget === 'photo-lexique') { return; }
+        if(scannerTarget === 'photo-lexique' || scannerTarget === 'photo-caisse') { return; }
         bipScan();
         fermerScanner();
 
@@ -2885,11 +2884,24 @@ let _lexData = (function(){
 let _lexSaveCode = '';
 let _lexSavePrice = '';
 
-function lexSaveOuvrir(code, price) {
+let _lexSavePhoto = '';
+function lexSaveOuvrir(code, price, photo) {
   _lexSaveCode  = code;
   _lexSavePrice = price;
+  _lexSavePhoto = '';
+  if(photo) {
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 200 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      _lexSavePhoto = c.toDataURL('image/jpeg', 0.4);
+    };
+    im.src = photo;
+  }
   const priceStr = (!isNaN(price) && price > 0) ? price.toFixed(2).replace('.',',') + ' €' : '—';
-  document.getElementById('lex-save-info').textContent = 'Code : ' + code + '   ·   Prix : ' + priceStr;
+  document.getElementById('lex-save-info').textContent = 'Code : ' + (code || '—') + (photo ? '   ·   📷 photo jointe' : '   ·   Prix : ' + priceStr);
   document.getElementById('lex-save-label').value = '';
   document.getElementById('lex-save-modal').classList.add('open');
   setTimeout(() => document.getElementById('lex-save-label').focus(), 200);
@@ -2904,7 +2916,9 @@ function lexSaveConfirmer() {
   const cle   = document.getElementById('lex-save-cat').value;
   if(!label) { document.getElementById('lex-save-label').focus(); return; }
   if(!_lexData[cle]) _lexData[cle] = [];
-  _lexData[cle].push({ label, code: _lexSaveCode, price: String(_lexSavePrice) });
+  const entry = { label, code: _lexSaveCode, price: (isNaN(_lexSavePrice) ? '' : String(_lexSavePrice)) };
+  if(_lexSavePhoto) entry.photo = _lexSavePhoto;
+  _lexData[cle].push(entry);
   lexiqueSauvegarder();
   lexSaveIgnorer();
   showToast('Ajouté au Lexique ✓');
@@ -3183,7 +3197,37 @@ function lexiqueEffacerPhotoAjout() {
   if(del)  { del.style.display = 'none'; }
 }
 
-function scannerShutterCapture() { if(scannerTarget === 'photo-lexique') lexiqueCapturePhoto(); }
+function scannerShutterCapture() {
+  if(scannerTarget === 'photo-lexique') lexiqueCapturePhoto();
+  else if(scannerTarget === 'photo-caisse') caisseCapturePhoto();
+}
+
+// ── Caisse : appareil photo en direct ──
+function caisseOuvrirCamera() {
+  const shutter = document.getElementById('scanner-shutter');
+  if(shutter) shutter.style.display = 'block';
+  const hint = document.querySelector('.scanner-hint');
+  if(hint) hint.textContent = 'Cadrez l\'article puis appuyez sur ⚪';
+  const status = document.getElementById('scanner-status');
+  if(status) status.style.display = 'none';
+  ouvrirScanner('photo-caisse');
+}
+
+function caisseCapturePhoto() {
+  const video = document.getElementById('scanner-video');
+  if(!video.videoWidth) return;
+  const MAX = 900;
+  let w = video.videoWidth, h = video.videoHeight;
+  const k = Math.min(1, MAX / Math.max(w, h));
+  w = Math.round(w * k); h = Math.round(h * k);
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+  const photo = canvas.toDataURL('image/jpeg', 0.6);
+  fermerScanner();
+  if(window.caisseEnvoyerPhoto) window.caisseEnvoyerPhoto(photo);
+  else showToast('Pas de connexion');
+}
 
 // ── Calcul % ──
 const REMISES_COURANTES = [10,20,25,30,40,50,60,70,75,80,85,90];
@@ -3358,6 +3402,7 @@ onValue(caisseRef, snapshot => {
     return;
   }
 
+  window._caisseData = data;
   const items = Object.entries(data).reverse(); // plus récent en haut
   list.innerHTML = items.map(([key, item]) => `
     <div style="background:var(--card);border-radius:12px;padding:14px 16px;margin-bottom:8px;border-left:4px solid var(--accent);">
@@ -3369,13 +3414,18 @@ onValue(caisseRef, snapshot => {
         <button onclick="caisseSupprimer('${key}')" style="background:#fdecea;border:none;border-radius:8px;color:var(--red);font-size:13px;font-weight:700;padding:6px 12px;cursor:pointer;">✕</button>
       </div>
       ${item.photo ? `<img src="${item.photo}" onclick="caissePhotoZoom(this.src)" style="width:100%;border-radius:10px;display:block;">` : ''}
-      ${item.code && !item.photo ? `<svg id="caisse-bc-${key.replace(/[^a-z0-9]/gi,'')}" style="width:100%;height:48px;display:block;"></svg>` : ''}
+      ${item.code ? `<svg id="caisse-bc-${key.replace(/[^a-z0-9]/gi,'')}" style="width:100%;height:48px;display:block;margin-top:8px;background:#fff;border-radius:6px;"></svg>` : ''}
+      ${item.photo ? `<div style="display:flex;gap:8px;margin-top:8px;">
+        <input id="caisse-cin-${key.replace(/[^a-z0-9]/gi,'')}" type="text" inputmode="numeric" placeholder="Code sous la photo" value="${esc(item.code||'')}" style="flex:1;min-width:0;padding:10px;border-radius:10px;border:1px solid var(--border,#ccc);font-size:15px;font-family:monospace;">
+        <button onclick="caisseCodePhoto('${key}')" style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:0 14px;font-weight:700;">OK</button>
+      </div>
+      <button onclick="caisseVersLexique('${key}')" style="width:100%;margin-top:8px;background:#eef3ff;color:var(--accent);border:none;border-radius:10px;padding:10px;font-weight:700;font-size:14px;">📚 Enregistrer dans le Lexique</button>` : ''}
     </div>
   `).join('');
 
   // Codes-barres
   items.forEach(([key, item]) => {
-    if(item.photo || !item.code) return;
+    if(!item.code) return;
     const safeKey = key.replace(/[^a-z0-9]/gi,'');
     try {
       JsBarcode(`#caisse-bc-${safeKey}`, item.code, {
@@ -3414,33 +3464,31 @@ window.caisseVider = function() {
 
 
 // Photo de l'article → Caisse
-window.caissePhotoPrise = function(inp) {
-  const file = inp.files && inp.files[0];
-  if(!file) return;
-  showToast('Envoi de la photo…');
-  const reader = new FileReader();
-  reader.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      const max = 900, k = Math.min(1, max / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      const photo = c.toDataURL('image/jpeg', 0.6);
-      const now = new Date();
-      const date = now.toLocaleDateString('fr-FR') + ' ' + now.toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit'});
-      push(caisseRef, { photo, date })
-        .then(() => { showToast('Photo envoyée à la caisse !'); bipScan(); })
-        .catch(() => showToast('Erreur — vérifiez la connexion'));
-      inp.value = '';
-    };
-    img.onerror = () => { showToast('Photo illisible'); inp.value = ''; };
-    img.src = reader.result;
-  };
-  reader.readAsDataURL(file);
+window.caisseEnvoyerPhoto = function(photo) {
+  const now = new Date();
+  const date = now.toLocaleDateString('fr-FR') + ' ' + now.toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit'});
+  push(caisseRef, { photo, date })
+    .then(() => { showToast('Photo envoyée à la caisse !'); bipScan(); })
+    .catch(() => showToast('Erreur — vérifiez la connexion'));
 };
 
 // Agrandir une photo
+window.caisseCodePhoto = function(key) {
+  const inp = document.getElementById('caisse-cin-' + key.replace(/[^a-z0-9]/gi,''));
+  const code = (inp ? inp.value : '').trim();
+  set(ref(db, 'caisse/' + key + '/code'), code)
+    .then(() => showToast(code ? 'Code ajouté sous la photo' : 'Code retiré'))
+    .catch(() => showToast('Erreur — vérifiez la connexion'));
+};
+
+window.caisseVersLexique = function(key) {
+  const it = (window._caisseData || {})[key];
+  if(!it) return;
+  const inp = document.getElementById('caisse-cin-' + key.replace(/[^a-z0-9]/gi,''));
+  const code = (inp && inp.value.trim()) || it.code || '';
+  lexSaveOuvrir(code, NaN, it.photo);
+};
+
 window.caissePhotoZoom = function(src) {
   const o = document.createElement('div');
   o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px;';
