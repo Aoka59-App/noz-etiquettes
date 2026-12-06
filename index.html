@@ -1020,22 +1020,20 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
         <span id="caisse-status-txt" style="font-size:13px;color:var(--text2);">Connexion…</span>
       </div>
 
-      <!-- Scanner -->
-      <button class="scan-btn-main" onclick="ouvrirScanner('caisse-sync')" style="margin-bottom:8px;">
-        <svg width="22" height="22" viewBox="0 0 26 26" fill="none">
-          <path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          <path d="M22 9V5.5A1.5 1.5 0 0 0 20.5 4H17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          <path d="M4 17v3.5A1.5 1.5 0 0 0 5.5 22H9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          <path d="M22 17v3.5A1.5 1.5 0 0 1 20.5 22H17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          <line x1="4" y1="13" x2="22" y2="13" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+      <!-- Photo de l'article -->
+      <input type="file" id="caisse-photo-input" accept="image/*" capture="environment" style="display:none" onchange="caissePhotoPrise(this)">
+      <button class="scan-btn-main" onclick="document.getElementById('caisse-photo-input').click()" style="margin-bottom:8px;">
+        <svg width="24" height="24" viewBox="0 0 26 26" fill="none">
+          <path d="M3.5 9.5A2 2 0 0 1 5.5 7.5h2.2l1.3-2h8l1.3 2h2.2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          <circle cx="13" cy="14" r="3.6" stroke="currentColor" stroke-width="2"/>
         </svg>
-        Scanner un article
+        Photographier l'article
       </button>
 
       <!-- Saisie manuelle -->
       <div class="form-card" style="margin-bottom:8px;">
         <div class="form-field">
-          <label>Code article</label>
+          <label>Ou code article</label>
           <input id="caisse-code-input" type="text" placeholder="Code-barres" inputmode="numeric" autocomplete="off"
             style="font-weight:700;font-size:17px;color:var(--accent);"/>
         </div>
@@ -3365,17 +3363,19 @@ onValue(caisseRef, snapshot => {
     <div style="background:var(--card);border-radius:12px;padding:14px 16px;margin-bottom:8px;border-left:4px solid var(--accent);">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
         <div style="flex:1;">
-          <div style="font-size:17px;font-weight:700;color:var(--accent);font-family:monospace;">${esc(item.code)}</div>
-          <div style="font-size:12px;color:var(--text3);margin-top:2px;">${esc(item.date)}</div>
+          ${item.photo ? '<div style="font-size:15px;font-weight:700;color:var(--accent);">📷 Photo article</div>' : `<div style="font-size:17px;font-weight:700;color:var(--accent);font-family:monospace;">${esc(item.code||'')}</div>`}
+          <div style="font-size:12px;color:var(--text3);margin-top:2px;">${esc(item.date||'')}</div>
         </div>
         <button onclick="caisseSupprimer('${key}')" style="background:#fdecea;border:none;border-radius:8px;color:var(--red);font-size:13px;font-weight:700;padding:6px 12px;cursor:pointer;">✕</button>
       </div>
-      <svg id="caisse-bc-${key.replace(/[^a-z0-9]/gi,'')}" style="width:100%;height:48px;display:block;"></svg>
+      ${item.photo ? `<img src="${item.photo}" onclick="caissePhotoZoom(this.src)" style="width:100%;border-radius:10px;display:block;">` : ''}
+      ${item.code && !item.photo ? `<svg id="caisse-bc-${key.replace(/[^a-z0-9]/gi,'')}" style="width:100%;height:48px;display:block;"></svg>` : ''}
     </div>
   `).join('');
 
   // Codes-barres
   items.forEach(([key, item]) => {
+    if(item.photo || !item.code) return;
     const safeKey = key.replace(/[^a-z0-9]/gi,'');
     try {
       JsBarcode(`#caisse-bc-${safeKey}`, item.code, {
@@ -3410,6 +3410,43 @@ window.caisseSupprimer = function(key) {
 window.caisseVider = function() {
   if(!confirm('Vider tous les articles en attente ?')) return;
   remove(caisseRef).catch(() => showToast('Erreur'));
+};
+
+
+// Photo de l'article → Caisse
+window.caissePhotoPrise = function(inp) {
+  const file = inp.files && inp.files[0];
+  if(!file) return;
+  showToast('Envoi de la photo…');
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const max = 900, k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const photo = c.toDataURL('image/jpeg', 0.6);
+      const now = new Date();
+      const date = now.toLocaleDateString('fr-FR') + ' ' + now.toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit'});
+      push(caisseRef, { photo, date })
+        .then(() => { showToast('Photo envoyée à la caisse !'); bipScan(); })
+        .catch(() => showToast('Erreur — vérifiez la connexion'));
+      inp.value = '';
+    };
+    img.onerror = () => { showToast('Photo illisible'); inp.value = ''; };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+};
+
+// Agrandir une photo
+window.caissePhotoZoom = function(src) {
+  const o = document.createElement('div');
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px;';
+  o.innerHTML = '<img src="' + src + '" style="max-width:100%;max-height:100%;border-radius:8px;">';
+  o.onclick = () => o.remove();
+  document.body.appendChild(o);
 };
 
 // Scan → Caisse
